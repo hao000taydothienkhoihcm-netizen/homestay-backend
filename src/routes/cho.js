@@ -14,6 +14,7 @@
 import { routerAnToan } from '../lib/router-an-toan.js';
 import { prismaChiDoc } from '../prisma.js';
 import { requireRole } from '../middleware/auth.js';
+import { laKhoaChuaRo, ngoaiPhanDaDoc, LOI_NHAN as LOI_CHUA_CO_LICH } from '../lib/lich-chua-ro.js';
 
 // Mặt sales CHỈ cầm kết nối chỉ-đọc. Từ 15/09/2026 chợ gánh thêm mặt chủ nhà (ghi được)
 // trong cùng tiến trình, nên không thể dựa vào "cả tiến trình chỉ đọc" nữa — phải ghim
@@ -242,6 +243,7 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
 
   // ───── Khoảng ngày: chỉ giữ căn TRỐNG TRỌN VẸN [tu, den) — một đêm bận là loại ─────
   let khoang = null;
+  let idCanChuaCoLich = [];
   if (ngayHopLe(tu) && ngayHopLe(den) && tu < den) {
     khoang = { tu, den };
     const ids = rows.map((r) => r.id);
@@ -253,11 +255,18 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
         }),
         prisma.lichKhoa.findMany({
           where: { homeId: { in: ids }, ngay: { gte: ngayUTC(tu), lt: ngayUTC(den) } },
-          select: { homeId: true },
+          select: { homeId: true, nguon: true, ghiChu: true },
         }),
       ]);
-      const ban = new Set([...bks.map((b) => b.homeId), ...khoa.map((k) => k.homeId)]);
-      rows = rows.filter((r) => !ban.has(r.id));
+      const ban = new Set([...bks.map((b) => b.homeId), ...khoa.filter((k) => !laKhoaChuaRo(k)).map((k) => k.homeId)]);
+      // Căn không bận đêm nào nhưng có đêm CHƯA CÓ LỊCH (bảng chưa mở tới tháng đó, ô đọc
+      // không ra). Không được nói "trống trọn vẹn" — màn cũ sẽ cho sales chốt luôn. Nên
+      // vẫn để ra khỏi danh sách chính, nhưng trả riêng để màn mới hiện "gọi chủ nhà".
+      const chuaRo = new Set(khoa.filter(laKhoaChuaRo).map((k) => k.homeId));
+      const demCuoi = ymd(new Date(ngayUTC(den).getTime() - 864e5));
+      for (const r of rows) if (ngoaiPhanDaDoc(r, demCuoi)) chuaRo.add(r.id);
+      idCanChuaCoLich = rows.filter((r) => !ban.has(r.id) && chuaRo.has(r.id)).map((r) => r.id);
+      rows = rows.filter((r) => !ban.has(r.id) && !chuaRo.has(r.id));
     }
   }
 
@@ -297,6 +306,7 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
   const daiTu = ngayHopLe(tu) && tu > homNay ? tu : homNay;
   const daiDen = ymd(new Date(ngayUTC(daiTu).getTime() + DAI_SO_DEM * 864e5));
   const banTheoCan = new Map();
+  const chuaRoTheoCan = new Map();   // đêm "chưa có lịch, gọi chủ nhà" — cũng nằm trong ban
   const idsTrang = rows.map((r) => r.id);
   if (idsTrang.length) {
     const [bks, khoa] = await Promise.all([
@@ -306,9 +316,13 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
       }),
       prisma.lichKhoa.findMany({
         where: { homeId: { in: idsTrang }, ngay: { gte: ngayUTC(daiTu), lt: ngayUTC(daiDen) } },
-        select: { homeId: true, ngay: true },
+        select: { homeId: true, ngay: true, nguon: true, ghiChu: true },
       }),
     ]);
+    const themChuaRo = (idCan, s) => {
+      if (!chuaRoTheoCan.has(idCan)) chuaRoTheoCan.set(idCan, new Set());
+      chuaRoTheoCan.get(idCan).add(s);
+    };
     const them = (idCan, s) => {
       if (s < daiTu || s >= daiDen) return;
       if (!banTheoCan.has(idCan)) banTheoCan.set(idCan, new Set());
@@ -317,7 +331,17 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
     for (const b of bks) {
       for (let d = new Date(b.checkIn); d < b.checkOut; d.setUTCDate(d.getUTCDate() + 1)) them(b.homeId, ymd(d));
     }
-    for (const k of khoa) them(k.homeId, ymd(k.ngay));
+    for (const k of khoa) {
+      them(k.homeId, ymd(k.ngay));                 // vẫn vào `ban`: màn cũ hiện BẬN, an toàn
+      if (laKhoaChuaRo(k)) themChuaRo(k.homeId, ymd(k.ngay));
+    }
+    // Ngày nằm ngoài phần bộ đồng bộ đã đọc (căn đọc Sheet) cũng là chưa có lịch.
+    for (const r of rows) {
+      for (let d = ngayUTC(daiTu); d < ngayUTC(daiDen); d.setUTCDate(d.getUTCDate() + 1)) {
+        const s = ymd(d);
+        if (ngoaiPhanDaDoc(r, s)) { them(r.id, s); themChuaRo(r.id, s); }
+      }
+    }
   }
 
   res.json({
@@ -329,7 +353,17 @@ router.get('/', requireRole(...XEM_CHO), async (req, res) => {
     soCan,                         // tổng căn KHỚP bộ lọc (không phải số căn trang này)
     trang, moiTrang, soTrang,
     conNua: trang < soTrang,       // web dựa vào đây để biết còn tải tiếp được không
-    can: rows.map((r) => ({ ...goiCan(r), ban: [...(banTheoCan.get(r.id) || [])].sort() })),
+    can: rows.map((r) => ({
+      ...goiCan(r),
+      ban: [...(banTheoCan.get(r.id) || [])].sort(),
+      // Tập con của `ban`: các đêm chưa có lịch. Màn mới hiện "gọi chủ nhà" thay vì "bận".
+      chuaRo: [...(chuaRoTheoCan.get(r.id) || [])].sort(),
+    })),
+    // Lọc theo khoảng ngày: căn không bận đêm nào nhưng có đêm chưa có lịch. Không nằm
+    // trong `can` (không được coi là trống trọn vẹn); màn mới hiện "N căn chưa có lịch,
+    // gọi chủ nhà".
+    idCanChuaCoLich,
+    loiNhanChuaCoLich: LOI_CHUA_CO_LICH,
   });
 });
 
@@ -416,7 +450,8 @@ router.get('/:id/lich', requireRole(...XEM_CHO), async (req, res) => {
   const id = parseInt(req.params.id);
   if (!Number.isFinite(id)) return res.status(404).json({ error: 'Không tìm thấy căn nhà' });
   const h = await prisma.home.findFirst({
-    where: { id, choTrangThai: 'DANG_BAN', active: true }, select: { id: true },
+    where: { id, choTrangThai: 'DANG_BAN', active: true },
+    select: { id: true, lichNguon: true, lichDongBoLuc: true },
   });
   if (!h) return res.status(404).json({ error: 'Không tìm thấy căn nhà' });
 
@@ -431,20 +466,27 @@ router.get('/:id/lich', requireRole(...XEM_CHO), async (req, res) => {
     }),
     prisma.lichKhoa.findMany({
       where: { homeId: id, ngay: { gte: ngayUTC(tu), lte: ngayUTC(den) } },
-      select: { ngay: true },                          // KHÔNG lấy nguon / ghiChu
+      // nguon / ghiChu chỉ dùng để biết đêm "chưa có lịch", KHÔNG trả ra cho sales.
+      select: { ngay: true, nguon: true, ghiChu: true },
     }),
   ]);
 
   const ban = new Set();
+  const chuaRo = new Set();
   for (const b of bks) {
     for (let d = new Date(b.checkIn); d < b.checkOut; d.setUTCDate(d.getUTCDate() + 1)) ban.add(ymd(d));
   }
-  for (const k of khoa) ban.add(ymd(k.ngay));
+  for (const k of khoa) (laKhoaChuaRo(k) ? chuaRo : ban).add(ymd(k.ngay));
 
+  // Booking thật thắng "chưa có lịch": đêm đã có khách là bận, không phải gọi hỏi.
+  // Đêm chưa có lịch vẫn trả trangThai 'ban' để màn cũ (chỉ biết ban / trống) hiện BẬN;
+  // cờ chuaRo + ghi để màn mới hiện "Chưa có lịch, gọi chủ nhà".
   const ngay = [];
   for (let d = ngayUTC(tu); d <= ngayUTC(den); d.setUTCDate(d.getUTCDate() + 1)) {
     const key = ymd(d);
-    ngay.push({ ngay: key, trangThai: ban.has(key) ? 'ban' : 'trong' });
+    if (ban.has(key)) ngay.push({ ngay: key, trangThai: 'ban' });
+    else if (chuaRo.has(key) || ngoaiPhanDaDoc(h, key)) ngay.push({ ngay: key, trangThai: 'ban', chuaRo: true, ghi: LOI_CHUA_CO_LICH });
+    else ngay.push({ ngay: key, trangThai: 'trong' });
   }
   res.json({ tu, den, ngay });
 });
