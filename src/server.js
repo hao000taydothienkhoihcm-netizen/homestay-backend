@@ -23,6 +23,7 @@ import chargeTemplatesRouter from './routes/chargeTemplates.js';
 import statsRouter from './routes/stats.js';
 import inventoryRouter from './routes/inventory.js';
 import sheetRouter from './routes/sheet.js';
+import baoKhachRouter from './routes/baoKhach.js';
 // Chợ căn (/v1/cho) đã dọn sang src/server-cho.js — app nội bộ không còn phục vụ Sales.
 
 const app = express();
@@ -55,6 +56,9 @@ app.use(express.static(path.join(__dirname, '../public')));
 
 // ───── Public routes ─────
 app.use('/v1/auth', authRouter);
+// Báo khách in/out trong ngày cho lịch tự động: đi bằng khoá riêng (BAO_KHACH_TOKEN),
+// không qua JWT, nên phải gắn TRƯỚC authMiddleware. Chỉ đọc, chỉ một host.
+app.use('/v1/bao-khach', baoKhachRouter);
 
 // ───── Protected routes ─────
 app.use('/v1', authMiddleware);
