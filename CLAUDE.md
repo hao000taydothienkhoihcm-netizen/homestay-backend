@@ -628,3 +628,13 @@ lời đúng), không bị hạ mức. Chỉ **đọc không được** liên t�
 
 `CHON_CHO` không trả `lichLink` / `lichSheetTab` / `lichKey` cho sales — đó là cấu
 hình riêng của host.
+
+## 📋 Báo khách in/out mỗi ngày (13/12/2026)
+
+`GET /v1/bao-khach?ngay=YYYY-MM-DD` (mặc định hôm nay giờ VN) trả khách nhận nhà và trả nhà
+trong ngày cho lịch gửi tự động mỗi sáng. Không qua JWT: header `X-Bao-Khach-Token` so với biến
+môi trường `BAO_KHACH_TOKEN` (≥ 32 ký tự, thiếu thì đường này tắt, trả 503). Chỉ đọc đúng một host
+`BAO_KHACH_HOST_ID`. Trả: tên khách, SĐT, căn, giờ, số khách, ngày nhận/trả, trạng thái, ghi chú.
+Không trả tiền. Booking trong thùng rác tự bị loại. Rate limit 20 lần / 15 phút.
+Code: `src/lib/bao-khach.js` (logic, không import prisma) + `src/routes/baoKhach.js`, gắn trong
+`server.js` TRƯỚC `authMiddleware`. Kiểm: `node scripts/thu-bao-khach.mjs` (không cần DB).
