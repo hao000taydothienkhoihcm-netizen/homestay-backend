@@ -29,7 +29,11 @@ export const TRANG_THAI = {
   ban: 'Đã bán',
   giu: 'Đang giữ chờ cọc',
   khoa: 'Chủ nhà khoá',
+  chuaRo: 'Chưa rõ, gọi chủ nhà',
 };
+
+/** Ô có tô nhưng là màu theo "theme" của Google — exceljs không đưa mã ARGB. */
+export const MAU_THEME = 'THEME';
 
 /**
  * Đổi màu nền ô thành trạng thái.
@@ -44,25 +48,43 @@ export const TRANG_THAI = {
  * Nhãn "đã bán hay đang giữ" có thể chưa chuẩn, nhưng câu trả lời sales cần —
  * "đêm đó còn nhận được không" — thì không bao giờ sai về phía nguy hiểm.
  */
+//
+// ĐỌC KHÔNG RA THÌ KHÔNG ĐƯỢC NÓI "TRỐNG" (sửa 13/12/2026, chủ nhà chốt "gọi chủ nhà"):
+//   · Ô tô màu theme của Google (không có mã ARGB) trước bị coi là chưa tô -> trống. Nay
+//     là 'chuaRo': có tô thật, chỉ là không đọc ra màu gì.
+//   · Màu xám trước bị coi là chưa tô bất kể đậm nhạt. Nay chỉ xám RẤT nhạt (mọi kênh
+//     >= 230: EFEFEF, F3F3F3 — kiểu tô nền dòng cho dễ nhìn) mới coi là chưa tô; xám
+//     đậm hơn (D9D9D9, B7B7B7…) là 'chuaRo' — có chủ nhà dùng xám để gạch ngày.
+//   Ngày 'chuaRo' lên chợ thành "Chưa có lịch, gọi chủ nhà", không bao giờ thành trống.
 export function phanLoaiMau(argb, luat) {
+  if (argb === MAU_THEME) return 'chuaRo';
   if (!argb || typeof argb !== 'string') return 'trong';
   const s = (argb.length === 8 ? argb.slice(2) : argb).toUpperCase();
   const r = parseInt(s.slice(0, 2), 16);
   const g = parseInt(s.slice(2, 4), 16);
   const b = parseInt(s.slice(4, 6), 16);
-  if ([r, g, b].some(Number.isNaN)) return 'trong';
+  if ([r, g, b].some(Number.isNaN)) return 'chuaRo';
   if (r > 240 && g > 240 && b > 240) return 'trong';               // trắng
-  if (Math.max(r, g, b) - Math.min(r, g, b) < 24) return 'trong';  // xám -> coi như chưa tô
-  if (luat && luat[s]) return luat[s];
+  if (luat && luat[s]) return luat[s];                             // bảng đã khai luật thắng
+  if (Math.max(r, g, b) - Math.min(r, g, b) < 24) {                // xám
+    return Math.min(r, g, b) >= 230 ? 'trong' : 'chuaRo';
+  }
   return 'ban';                                                    // có tô = không trống
 }
 
-function mauNen(o) {
+export function mauNen(o) {
   const f = o && o.fill;
   if (!f || f.type !== 'pattern' || f.pattern !== 'solid') return null;
   const c = f.fgColor || {};
-  // Màu theo "theme" của Google không có mã ARGB — coi như chưa tô.
-  return c.argb || null;
+  if (c.argb) return c.argb;
+  // Có tô (solid) nhưng màu theo "theme" / bảng màu đánh số: không có ARGB.
+  // Trước đây coi là chưa tô -> trống. Sai về phía nguy hiểm, nên nay báo "chưa rõ".
+  // Trừ hai trường hợp thực chất là nền trắng: màu hệ thống (indexed 64/65) và theme 0
+  // không pha (theme 0 = "Nền 1", trắng) — đọc nhầm hai thứ này là cả bảng thành "chưa rõ".
+  if (c.indexed === 64 || c.indexed === 65) return null;
+  if (c.theme === 0 && !c.tint) return null;
+  if (c.theme != null || c.indexed != null) return MAU_THEME;
+  return null;
 }
 
 // Ô trong exceljs có nhiều hình dạng: chuỗi, số, chữ nhiều định dạng (richText),

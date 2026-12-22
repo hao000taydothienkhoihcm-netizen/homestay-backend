@@ -626,6 +626,15 @@ Lưu hai chỗ thì sớm muộn lệch: cột ghi mức ① mà thực tế hai
 **Luật chống gãy im lặng:** lịch KHÔNG ĐỔI là bình thường (mùa ế thì trống là câu trả
 lời đúng), không bị hạ mức. Chỉ **đọc không được** liên tục quá 24 giờ mới hạ xuống ④.
 
+**Ngày "chưa có lịch, gọi chủ nhà" (chốt 13/12/2026):** căn đọc Sheet, ngày nào không đọc
+được ô thì KHÔNG được hiện trống — tháng chưa có tab, phần bảng bị dòng trống cắt, ô màu theme
+/ xám đậm, ngày sau `lichDongBoLuc` + 3 tháng, hoặc chưa đồng bộ lần nào. Trong khoảng đã đọc,
+bộ đồng bộ ghi LichKhoa SHEET với ghiChu "Sheet: chưa có lịch" / "Sheet: chưa rõ màu"; ngoài
+khoảng thì suy lúc đọc. Logic ở `src/lib/lich-chua-ro.js`. API chợ vẫn trả `trangThai: 'ban'`
+cho các ngày này (màn chợ cũ chỉ biết ban/trống → hiện BẬN, an toàn) kèm `chuaRo: true`; dải
+14 đêm có thêm mảng `chuaRo`; lọc theo ngày trả riêng `idCanChuaCoLich`. Màn chợ (repo sabicho)
+cần sửa để hiện chữ "Chưa có lịch, gọi chủ nhà". Kiểm: `node scripts/thu-lich-chua-ro.mjs`.
+
 `CHON_CHO` không trả `lichLink` / `lichSheetTab` / `lichKey` cho sales — đó là cấu
 hình riêng của host.
 
